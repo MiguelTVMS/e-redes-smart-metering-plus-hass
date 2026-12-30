@@ -132,6 +132,8 @@ Unknown fields and missing optional values do not stop supported values from bei
 
 ### No meter device or updates
 
+Download diagnostics from the integration entry's three-dot menu in **Settings > Devices & services**. The report shows how many meters are configured and receiving data and which supported fields appeared in their latest measurements. The integration's diagnostic data omits CPEs, webhook URLs, credentials, timestamps, and measurement values.
+
 1. Confirm that the CPE is complete and listed in the integration's **Configure** dialog.
 2. Confirm that the exact active webhook URL was provided to E-REDES.
 3. Ensure E-REDES can reach the URL. A local URL requires appropriate network exposure.

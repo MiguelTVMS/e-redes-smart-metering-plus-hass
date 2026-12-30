@@ -387,23 +387,13 @@ class ERedesCalculatedSensor(RestoreSensor):
     def _sensor_values(
         self, power_key: str, voltage_key: str
     ) -> tuple[float, float] | None:
-        """Return numeric values for matching power and voltage sensors."""
-        entities = self._config_entry.runtime_data.sensor_entities
-        power_sensor = entities.get(f"{self._cpe}_{power_key}")
-        voltage_sensor = entities.get(f"{self._cpe}_{voltage_key}")
-        if (
-            power_sensor is None
-            or power_sensor.native_value is None
-            or voltage_sensor is None
-            or voltage_sensor.native_value is None
-        ):
-            return None
-        try:
-            power = float(str(power_sensor.native_value))
-            voltage = float(str(voltage_sensor.native_value))
-        except (TypeError, ValueError):
-            return None
-        if voltage == 0:
+        """Return power and voltage from the same accepted payload."""
+        readings = self._config_entry.runtime_data.latest_measurements.get(
+            self._cpe, {}
+        )
+        power = readings.get(power_key)
+        voltage = readings.get(voltage_key)
+        if power is None or voltage is None or voltage == 0:
             return None
         return power, voltage
 
@@ -412,10 +402,6 @@ class ERedesCalculatedSensor(RestoreSensor):
         if (
             self.entity_description.key == _SINGLE_PHASE_CURRENT_KEY
             and self._has_phase_power()
-        ):
-            return None
-        if not self._latest_payload_has_sources(
-            *self.entity_description.source_sensors[:2]
         ):
             return None
         if (values := self._power_and_voltage()) is None:
@@ -433,39 +419,14 @@ class ERedesCalculatedSensor(RestoreSensor):
 
     def _phase_currents(self) -> list[tuple[float, str]]:
         """Return phase currents whose power and voltage share the latest payload."""
-        entities = self._config_entry.runtime_data.sensor_entities
         currents: list[tuple[float, str]] = []
         for phase in _PHASES:
             power_key = f"instantaneous_active_power_import_l{phase}"
             voltage_key = f"voltage_l{phase}"
-            if not self._latest_payload_has_sources(power_key, voltage_key):
-                continue
-            power_sensor = entities.get(f"{self._cpe}_{power_key}")
-            voltage_sensor = entities.get(f"{self._cpe}_{voltage_key}")
-            if (
-                power_sensor is None
-                or power_sensor.native_value is None
-                or voltage_sensor is None
-                or voltage_sensor.native_value is None
-            ):
-                continue
-            try:
-                power = float(str(power_sensor.native_value))
-                voltage = float(str(voltage_sensor.native_value))
-            except (TypeError, ValueError):
-                continue
-            if voltage != 0:
+            if values := self._sensor_values(power_key, voltage_key):
+                power, voltage = values
                 currents.append((power / voltage, f"L{phase}"))
         return currents
-
-    def _latest_payload_has_sources(self, *source_keys: str) -> bool:
-        """Return whether all sources belong to the latest accepted payload."""
-        latest_sensor_keys = (
-            self._config_entry.runtime_data.latest_measurement_sensor_keys.get(
-                self._cpe, frozenset()
-            )
-        )
-        return set(source_keys) <= latest_sensor_keys
 
     def _usage_current_and_phase(self) -> tuple[float, str] | None:
         """Return the highest estimated active current and its phase."""
@@ -473,11 +434,6 @@ class ERedesCalculatedSensor(RestoreSensor):
             if not (currents := self._phase_currents()):
                 return None
             return max(currents, key=lambda value: value[0])
-        if not self._latest_payload_has_sources(
-            "instantaneous_active_power_import",
-            "voltage_l1",
-        ):
-            return None
         if (
             values := self._sensor_values(
                 "instantaneous_active_power_import", "voltage_l1"

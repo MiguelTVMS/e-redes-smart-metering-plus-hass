@@ -4,12 +4,62 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.e_redes_smart_metering_plus.const import DOMAIN, SENSOR_MAPPING
+from custom_components.e_redes_smart_metering_plus.const import (
+    CONF_CPES,
+    DOMAIN,
+    SENSOR_MAPPING,
+)
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 pytestmark = pytest.mark.asyncio
+
+
+@pytest.mark.parametrize(
+    ("power_field", "current_key"),
+    [
+        ("instantaneousActivePowerImport", "instantaneous_active_current_import"),
+        ("instantaneousActivePowerImportL1", "instantaneous_active_current_import_l1"),
+    ],
+)
+async def test_calculated_current_updates_when_raw_power_entity_is_disabled(
+    hass: HomeAssistant, hass_client, config_entry, power_field: str, current_key: str
+) -> None:
+    """Calculations use the accepted payload even without a raw entity listener."""
+    client = await hass_client()
+    cpe = config_entry.data[CONF_CPES][0]
+    registry = er.async_get(hass)
+    power_key = SENSOR_MAPPING[power_field].key
+    raw_entity = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{DOMAIN}_{cpe}_{power_key}",
+        config_entry=config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    webhook_path = f"/api/webhook/{config_entry.data['webhook_id']}"
+    for power, expected in ((2300, 10), (4600, 20)):
+        response = await client.post(
+            webhook_path, json={"cpe": cpe, power_field: power, "voltageL1": 230}
+        )
+        assert response.status == 200
+        await hass.async_block_till_done()
+        assert hass.states.get(raw_entity.entity_id) is None
+        current_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{DOMAIN}_{cpe}_{current_key}"
+        )
+        assert current_id is not None
+        assert float(hass.states.get(current_id).state) == expected
+
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(current_id).state) == 20
+
+    response = await client.post(webhook_path, json={"cpe": cpe, power_field: 5750})
+    assert response.status == 200
+    await hass.async_block_till_done()
+    assert hass.states.get(current_id).state == "unknown"
 
 
 @pytest.mark.parametrize(

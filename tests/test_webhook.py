@@ -162,8 +162,12 @@ async def test_meter_availability_times_out_and_recovers_independently(
     assert caplog.messages.count("E-REDES meter updates resumed") == 1
 
 
+@pytest.mark.parametrize("manual_reload", [True, False])
 async def test_meter_receipt_deadline_survives_reload(
-    hass: HomeAssistant, config_entry, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    config_entry,
+    monkeypatch: pytest.MonkeyPatch,
+    manual_reload: bool,
 ) -> None:
     """Reloading cancels and re-arms the timer at the original deadline."""
     cpe = config_entry.data[CONF_CPES][0]
@@ -175,18 +179,40 @@ async def test_meter_receipt_deadline_survives_reload(
     response = await handle_webhook(
         hass,
         WEBHOOK_ID,
-        DummyRequest({"cpe": cpe, "activeEnergyImport": 1000}),
+        DummyRequest(
+            {"cpe": cpe, "activeEnergyImport": 1000, "clock": "2026-09-04T10:00:00"}
+        ),
         config_entry,
     )
     assert response.status == 200
     original_deadline = schedule.call_args.args[2]
     assert config_entry.runtime_data.meter_availability.is_available(cpe)
 
-    hass.config_entries.async_update_entry(
-        config_entry, data={**config_entry.data, "test": True}
+    await hass.async_block_till_done()
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{DOMAIN}_{cpe}_active_energy_import"
     )
+    assert entity_id is not None
+    if manual_reload:
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+    else:
+        hass.config_entries.async_update_entry(
+            config_entry, data={**config_entry.data, "test": True}
+        )
     await hass.async_block_till_done()
 
+    assert float(hass.states.get(entity_id).state) == 1000
+    response = await handle_webhook(
+        hass,
+        WEBHOOK_ID,
+        DummyRequest(
+            {"cpe": cpe, "activeEnergyImport": 900, "clock": "2026-09-04T09:59:59"}
+        ),
+        config_entry,
+    )
+    assert response.status == 200
+    await hass.async_block_till_done()
+    assert float(hass.states.get(entity_id).state) == 1000
     assert schedule.call_count == 2
     assert schedule.call_args.args[2] == original_deadline
     assert config_entry.runtime_data.meter_availability.is_available(cpe)
