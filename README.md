@@ -36,6 +36,12 @@ Monitor compatible E-REDES Smart Metering Plus meters in Home Assistant. The int
 
 Update the integration from HACS, restart Home Assistant, and confirm the installed version in HACS. Manual installations must replace the complete integration directory before restarting Home Assistant.
 
+### Removing the integration
+
+1. Ask E-REDES to stop Smart Metering Plus delivery to the configured webhook through the [E-REDES contact channels](https://www.e-redes.pt/pt-pt/contactos). Home Assistant cannot change that delivery configuration.
+2. In **Settings > Devices & services**, select the integration card, open the entry's three-dot menu, and choose **Delete**. This removes its devices and entities. The integration also requests deletion of its Home Assistant Cloud Cloudhook if one was created.
+3. If you installed through HACS, remove the download from HACS. For a manual installation, delete the `custom_components/e_redes_smart_metering_plus` directory. Restart Home Assistant after removing the files.
+
 ## Configure the integration
 
 1. During setup, enter every CPE that may send data to this Home Assistant instance.
@@ -90,6 +96,8 @@ For each CPE, Home Assistant creates a separate meter device. Available entities
 | Contract usage | Contracted power, Estimated power usage, and Estimated power usage status |
 | Diagnostics | Last update and Update interval, disabled by default |
 
+After five minutes without an accepted measurement, that meter's measurement sensors, calculated sensors, and usage alerts become unavailable. When delivery resumes, readings missing from the recovery payload stay unknown until fresh values arrive. Calculated readings also stay unknown when the latest payload lacks the required measurements. The last update diagnostic and contracted-power setting remain accessible during the interruption.
+
 The following diagnostic problem entities are also disabled by default: **Estimated power usage warning**, **Estimated critical power usage**, and **Estimated power usage exceeded**. Enable them from the device page only if you need separate alert entities.
 
 ### Delete or reset one meter
@@ -123,6 +131,8 @@ Unknown fields and missing optional values do not stop supported values from bei
 ## Troubleshooting
 
 ### No meter device or updates
+
+Download diagnostics from the integration entry's three-dot menu in **Settings > Devices & services**. The report shows how many meters are configured and receiving data and which supported fields appeared in their latest measurements. The integration's diagnostic data omits CPEs, webhook URLs, credentials, timestamps, and measurement values.
 
 1. Confirm that the CPE is complete and listed in the integration's **Configure** dialog.
 2. Confirm that the exact active webhook URL was provided to E-REDES.

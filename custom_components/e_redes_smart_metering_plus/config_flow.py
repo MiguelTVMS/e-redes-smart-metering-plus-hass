@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from typing import Any
-
-import voluptuous as vol
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import webhook
 from homeassistant.config_entries import (
@@ -37,6 +35,12 @@ from .const import (
 )
 from .models import device_entry_for_cpe
 from .webhook import async_get_active_webhook_url
+
+if TYPE_CHECKING:
+    import probatio as vol
+else:
+    # Home Assistant aliases voluptuous to probatio on newer releases.
+    import voluptuous as vol
 
 _CPE_PATTERN = re.compile(r"^PT[A-Z0-9]{18}$")
 _CONF_METER = "meter"
@@ -287,7 +291,7 @@ class EredesSmartMeteringPlusOptionsFlow(OptionsFlow):
             self._reset_cpe,
             self.config_entry.entry_id,
         )
-        if device is None or self.config_entry.entry_id not in device.config_entries:
+        if device is None:
             return self.async_abort(reason="meter_not_found")
 
         if user_input is not None:

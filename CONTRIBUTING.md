@@ -49,7 +49,7 @@ Command | Purpose
 
 The same commands are available from **Terminal > Run Task** in VS Code.
 
-The pre-commit hook automatically runs the primary Python 3.14 and Home Assistant 2026.9 checks before each commit. GitHub Actions also runs the full test suite on the minimum supported Python 3.13 and Home Assistant 2026.1 environment.
+The pre-commit hook automatically runs the primary Python 3.14 and Home Assistant 2026.12.4 checks before each commit. GitHub Actions also runs the full test suite on the minimum supported Python 3.13 and Home Assistant 2026.1 environment.
 
 ### Branching model (gitflow)
 

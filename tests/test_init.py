@@ -5,7 +5,6 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.e_redes_smart_metering_plus as integration
 from custom_components.e_redes_smart_metering_plus import (
@@ -31,6 +30,8 @@ from custom_components.e_redes_smart_metering_plus.webhook import handle_webhook
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from tests.ha_helpers import MockConfigEntry
 
 
 async def test_platforms_ready_before_webhook_registration(
@@ -263,7 +264,7 @@ async def test_remove_device_resets_meter_and_preserves_configuration(
         select_entities={cpe: Mock(), other_cpe: Mock()},
         binary_sensor_entities={f"{cpe}_warning": Mock()},
         last_source_timestamps={cpe: Mock()},
-        latest_measurement_sensor_keys={cpe: frozenset({"power"})},
+        latest_measurements={cpe: {"power": 100.0}},
         webhook_locks={cpe: Mock()},
         payload_fields={cpe: frozenset({"cpe", "power"})},
     )
@@ -293,7 +294,7 @@ async def test_remove_device_resets_meter_and_preserves_configuration(
     assert set(entry.runtime_data.select_entities) == {other_cpe}
     assert not entry.runtime_data.binary_sensor_entities
     assert cpe in entry.runtime_data.last_source_timestamps
-    assert cpe not in entry.runtime_data.latest_measurement_sensor_keys
+    assert cpe not in entry.runtime_data.latest_measurements
     assert cpe not in entry.runtime_data.webhook_locks
     assert cpe not in entry.runtime_data.payload_fields
     reload_entry.assert_awaited_once_with(entry.entry_id)

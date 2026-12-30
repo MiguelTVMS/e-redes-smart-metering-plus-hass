@@ -7,6 +7,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from custom_components.e_redes_smart_metering_plus.config_flow import (
+    EredesSmartMeteringPlusOptionsFlow,
+)
 from custom_components.e_redes_smart_metering_plus.const import (
     CONF_CPES,
     CONF_WEBHOOK_AUTH_ENABLED,
@@ -49,23 +52,36 @@ async def test_show_form(hass: HomeAssistant) -> None:
     assert placeholders["webhook_url"].startswith("http")
 
 
-async def test_create_entry(hass: HomeAssistant) -> None:
-    """Test creating the entry from the user step."""
+@pytest.mark.parametrize("invalid_cpes", [[], ["invalid"]])
+async def test_create_entry(hass: HomeAssistant, invalid_cpes: list[str]) -> None:
+    """Correct invalid meter identifiers and create the single config entry."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}
     )
     assert result["type"] == "form"
 
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={CONF_CPES: [TEST_CPE]}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_CPES: invalid_cpes}
     )
+    assert result["type"] == "form"
+    assert result["errors"] == {CONF_CPES: "invalid_cpe"}
 
-    assert result2["type"] == "create_entry"
-    assert result2["title"] == "E-Redes Smart Metering Plus"
-    data = result2["data"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_CPES: [f" {TEST_CPE.lower()} ", TEST_CPE]}
+    )
+    assert result["type"] == "create_entry"
+    assert result["title"] == "E-Redes Smart Metering Plus"
+    assert result["result"].unique_id == DOMAIN
+    data = result["data"]
     assert "webhook_id" in data
     assert data["webhook_id"] == WEBHOOK_ID
     assert data[CONF_CPES] == [TEST_CPE]
+
+    duplicate = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    assert duplicate["type"] == "abort"
+    assert duplicate["reason"] in {"already_configured", "single_instance_allowed"}
 
 
 async def test_options_separate_webhook_information_and_cpe_management(
@@ -106,6 +122,12 @@ async def test_options_separate_webhook_information_and_cpe_management(
     assert result["step_id"] == "manage_cpes"
     assert not result.get("description_placeholders")
 
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_CPES: ["invalid"]}
+    )
+    assert result["type"] == "form"
+    assert result["errors"] == {CONF_CPES: "invalid_cpe"}
+
     updated_cpes = [TEST_CPE, "PT000000000000000001"]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], user_input={CONF_CPES: updated_cpes}
@@ -129,9 +151,9 @@ async def test_options_configure_webhook_authentication(
     assert defaults[CONF_WEBHOOK_AUTH_TOKEN] == ""
     cpe = next(iter(config_entry.runtime_data.allowed_cpes))
     watermark = datetime(2026, 9, 4, 10, 0, tzinfo=UTC)
-    measurement_keys = frozenset({"active_power", "voltage"})
+    measurements = {"active_power": 100.0, "voltage": 230.0}
     config_entry.runtime_data.last_source_timestamps[cpe] = watermark
-    config_entry.runtime_data.latest_measurement_sensor_keys[cpe] = measurement_keys
+    config_entry.runtime_data.latest_measurements[cpe] = measurements
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -147,10 +169,7 @@ async def test_options_configure_webhook_authentication(
     assert config_entry.data[CONF_WEBHOOK_AUTH_ENABLED] is True
     assert config_entry.data[CONF_WEBHOOK_AUTH_TOKEN] == "configured-token"
     assert config_entry.runtime_data.last_source_timestamps[cpe] == watermark
-    assert (
-        config_entry.runtime_data.latest_measurement_sensor_keys[cpe]
-        == measurement_keys
-    )
+    assert config_entry.runtime_data.latest_measurements[cpe] == measurements
 
 
 async def test_options_disable_authentication_accepts_headerless_webhook(
@@ -226,11 +245,23 @@ async def test_options_generate_webhook_authentication_token(
     assert generated["generate_auth_token"] is False
     assert CONF_WEBHOOK_AUTH_ENABLED not in config_entry.data
 
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=generated
+    )
+    assert result["type"] == "create_entry"
+    assert (
+        config_entry.data[CONF_WEBHOOK_AUTH_TOKEN] == generated[CONF_WEBHOOK_AUTH_TOKEN]
+    )
 
-async def test_options_requires_token_when_authentication_is_enabled(
-    hass: HomeAssistant, config_entry
+
+@pytest.mark.parametrize(
+    ("token", "error"),
+    [("", "auth_token_required"), ("inválido", "auth_token_invalid")],
+)
+async def test_options_recovers_from_invalid_authentication_token(
+    hass: HomeAssistant, config_entry, token: str, error: str
 ) -> None:
-    """Authentication cannot be enabled without a token."""
+    """Correct a missing or invalid token and finish the options flow."""
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], user_input={"next_step_id": "webhook_settings"}
@@ -239,34 +270,24 @@ async def test_options_requires_token_when_authentication_is_enabled(
         result["flow_id"],
         user_input={
             CONF_WEBHOOK_AUTH_ENABLED: True,
-            CONF_WEBHOOK_AUTH_TOKEN: "",
+            CONF_WEBHOOK_AUTH_TOKEN: token,
             "generate_auth_token": False,
         },
     )
 
     assert result["type"] == "form"
-    assert result["errors"] == {CONF_WEBHOOK_AUTH_TOKEN: "auth_token_required"}
-
-
-async def test_options_rejects_non_ascii_authentication_token(
-    hass: HomeAssistant, config_entry
-) -> None:
-    """Authorization tokens are restricted to HTTP-safe ASCII text."""
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input={"next_step_id": "webhook_settings"}
-    )
+    assert result["errors"] == {CONF_WEBHOOK_AUTH_TOKEN: error}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         user_input={
             CONF_WEBHOOK_AUTH_ENABLED: True,
-            CONF_WEBHOOK_AUTH_TOKEN: "inválido",
-            "generate_auth_token": False,
+            CONF_WEBHOOK_AUTH_TOKEN: "configured-token",
         },
     )
 
-    assert result["type"] == "form"
-    assert result["errors"] == {CONF_WEBHOOK_AUTH_TOKEN: "auth_token_invalid"}
+    assert result["type"] == "create_entry"
+    assert config_entry.data[CONF_WEBHOOK_AUTH_ENABLED] is True
+    assert config_entry.data[CONF_WEBHOOK_AUTH_TOKEN] == "configured-token"
 
 
 async def test_options_reset_meter_excludes_unconfigured_devices(
@@ -297,8 +318,12 @@ async def test_options_reset_meter_excludes_unconfigured_devices(
     assert unconfigured_cpe not in option_values
 
 
+@pytest.mark.parametrize("reset_succeeds", [True, False])
 async def test_options_reset_meter_requires_confirmation(
-    hass: HomeAssistant, config_entry, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    config_entry,
+    monkeypatch: pytest.MonkeyPatch,
+    reset_succeeds: bool,
 ) -> None:
     """Resetting a meter requires selection and an explicit confirmation step."""
     cpe = config_entry.data[CONF_CPES][0]
@@ -307,7 +332,7 @@ async def test_options_reset_meter_requires_confirmation(
         identifiers={(DOMAIN, cpe)},
         name=f"E-Redes Smart Meter {cpe}",
     )
-    reset_meter = AsyncMock(return_value=True)
+    reset_meter = AsyncMock(return_value=reset_succeeds)
     monkeypatch.setattr(
         "custom_components.e_redes_smart_metering_plus.async_reset_meter",
         reset_meter,
@@ -331,10 +356,69 @@ async def test_options_reset_meter_requires_confirmation(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], user_input={}
     )
-    assert result["type"] == "create_entry"
     reset_meter.assert_awaited_once_with(
         hass,
         config_entry,
         device,
         reset_entity_names=True,
     )
+    if reset_succeeds:
+        assert result["type"] == "create_entry"
+    else:
+        assert result["type"] == "abort"
+        assert result["reason"] == "meter_not_found"
+
+
+async def test_options_reset_meter_without_discovered_devices(
+    hass: HomeAssistant, config_entry
+) -> None:
+    """Reset is unavailable until a meter has been discovered."""
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"next_step_id": "reset_meter"}
+    )
+    assert result["type"] == "abort"
+    assert result["reason"] == "no_meters"
+
+
+@pytest.mark.parametrize("confirm_first", [False, True])
+async def test_options_reset_meter_removed_mid_flow(
+    hass: HomeAssistant, config_entry, confirm_first: bool
+) -> None:
+    """Reject a meter removed after the selection or confirmation form opened."""
+    cpe, other_cpe = config_entry.data[CONF_CPES][:2]
+    registry = dr.async_get(hass)
+    device = registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, cpe)}
+    )
+    registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, other_cpe)}
+    )
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"next_step_id": "reset_meter"}
+    )
+    user_input = {"meter": cpe}
+    if confirm_first:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input=user_input
+        )
+        assert result["step_id"] == "confirm_reset_meter"
+        user_input = {}
+
+    registry.async_remove_device(device.id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] == "abort"
+    assert result["reason"] == "meter_not_found"
+
+
+async def test_options_cannot_confirm_without_selecting_a_meter() -> None:
+    """A confirmation without a selection aborts safely."""
+    flow = EredesSmartMeteringPlusOptionsFlow()
+    flow.flow_id = "test-flow"
+    flow.handler = "test-entry"
+    result = await flow.async_step_confirm_reset_meter({})
+    assert result["type"] == "abort"
+    assert result["reason"] == "meter_not_found"

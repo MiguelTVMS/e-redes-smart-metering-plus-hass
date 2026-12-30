@@ -1,6 +1,6 @@
 # Pre-commit Hook
 
-This repository includes a pre-commit hook that validates staged Python changes before each commit. It matches the primary Python 3.14 and Home Assistant 2026.9 checks. GitHub Actions separately tests the Home Assistant 2026.1 minimum.
+This repository includes a pre-commit hook that validates staged Python changes before each commit. It matches the primary Python 3.14 and Home Assistant 2026.12.4 checks. GitHub Actions separately tests the Home Assistant 2026.1 minimum.
 
 ## Installation
 
