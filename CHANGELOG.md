@@ -2,6 +2,15 @@
 
 All notable user-facing changes are recorded here. Versions follow semantic versioning and published tags use the `v<version>` format.
 
+## 1.9.0
+
+- Mark each meter's measurements and usage alerts unavailable after five minutes without accepted readings. Log the outage and recovery once per meter, and show missing readings as unknown after partial recovery.
+- Preserve meter availability deadlines, measurement ordering, and the latest accepted batch when the integration reloads.
+- Keep estimated current and contracted-power usage up to date when raw sensor entities are disabled.
+- Add downloadable diagnostics with aggregate delivery status and supported measurement fields. The integration's diagnostic data omits CPEs, webhook URLs, credentials, timestamps, and readings.
+- Document integration removal and how to ask E-REDES to stop webhook delivery.
+- Update the development and Docker test baseline to Home Assistant 2026.12.4. The integration still supports Home Assistant 2026.1.0 and newer.
+
 ## 1.8.2
 
 - Documented the three integration configuration sections and the complete authentication workflow.
