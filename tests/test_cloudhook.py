@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.e_redes_smart_metering_plus import webhook as webhook_module
 from custom_components.e_redes_smart_metering_plus.const import (
@@ -25,6 +24,8 @@ from custom_components.e_redes_smart_metering_plus.webhook import (
 )
 import homeassistant.components as homeassistant_components
 from homeassistant.core import HomeAssistant
+
+from tests.ha_helpers import MockConfigEntry
 
 
 async def test_cloudhook_waits_for_cloud_connection(

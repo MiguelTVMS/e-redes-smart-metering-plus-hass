@@ -21,6 +21,7 @@ from homeassistant.helpers.dispatcher import (
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from .availability import meter_availability_signal
 from .const import (
     CALCULATED_SENSORS,
     CONTRACTED_POWER_USAGE_CRITICAL_PERCENT,
@@ -156,6 +157,13 @@ class ERedesSensor(RestoreSensor):
         return device_info_for_cpe(self._cpe)
 
     @property
+    def available(self) -> bool:
+        """Return whether the meter is delivering measurements."""
+        return self._config_entry.runtime_data.meter_availability.is_available(
+            self._cpe
+        )
+
+    @property
     def extra_state_attributes(self) -> dict[str, str]:
         """Return stable meter metadata."""
         return {"cpe": self._cpe}
@@ -163,8 +171,10 @@ class ERedesSensor(RestoreSensor):
     async def async_added_to_hass(self) -> None:
         """Restore state and subscribe to webhook updates."""
         await super().async_added_to_hass()
-        if self._attr_native_value is None and (
-            restored := await self.async_get_last_sensor_data()
+        if (
+            self.available
+            and self._attr_native_value is None
+            and (restored := await self.async_get_last_sensor_data())
         ):
             self._attr_native_value = restored.native_value
 
@@ -175,6 +185,21 @@ class ERedesSensor(RestoreSensor):
                 self._handle_update,
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                meter_availability_signal(self._cpe),
+                self._handle_availability_change,
+            )
+        )
+
+    @callback
+    def _handle_availability_change(self) -> None:
+        """Discard measurements from before an outage."""
+        if not self.available:
+            self._attr_native_value = None
+            self._last_update = None
+        self.async_write_ha_state()
 
     @callback
     def _handle_update(self, value: float, timestamp: str | None = None) -> None:
@@ -211,8 +236,19 @@ class ERedesCalculatedSensor(RestoreSensor):
 
     @property
     def available(self) -> bool:
-        """Return whether the calculated entity has valid matching inputs."""
-        return self.native_value is not None
+        """Return whether the meter is online and the entity is configured."""
+        runtime = self._config_entry.runtime_data
+        if not runtime.meter_availability.is_available(self._cpe):
+            return False
+        if self.entity_description.calculation in {
+            "contracted_power_usage",
+            "contracted_power_usage_status",
+        }:
+            select_entity = runtime.select_entities.get(self._cpe)
+            return (
+                select_entity is not None and select_entity.current_option is not None
+            )
+        return True
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -264,6 +300,14 @@ class ERedesCalculatedSensor(RestoreSensor):
         await super().async_added_to_hass()
         if restored := await self.async_get_last_sensor_data():
             self._attr_native_value = restored.native_value
+
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                meter_availability_signal(self._cpe),
+                self.async_write_ha_state,
+            )
+        )
 
         if self.entity_description.calculation in {
             "contracted_power_usage",
@@ -343,23 +387,13 @@ class ERedesCalculatedSensor(RestoreSensor):
     def _sensor_values(
         self, power_key: str, voltage_key: str
     ) -> tuple[float, float] | None:
-        """Return numeric values for matching power and voltage sensors."""
-        entities = self._config_entry.runtime_data.sensor_entities
-        power_sensor = entities.get(f"{self._cpe}_{power_key}")
-        voltage_sensor = entities.get(f"{self._cpe}_{voltage_key}")
-        if (
-            power_sensor is None
-            or power_sensor.native_value is None
-            or voltage_sensor is None
-            or voltage_sensor.native_value is None
-        ):
-            return None
-        try:
-            power = float(str(power_sensor.native_value))
-            voltage = float(str(voltage_sensor.native_value))
-        except (TypeError, ValueError):
-            return None
-        if voltage == 0:
+        """Return power and voltage from the same accepted payload."""
+        readings = self._config_entry.runtime_data.latest_measurements.get(
+            self._cpe, {}
+        )
+        power = readings.get(power_key)
+        voltage = readings.get(voltage_key)
+        if power is None or voltage is None or voltage == 0:
             return None
         return power, voltage
 
@@ -368,10 +402,6 @@ class ERedesCalculatedSensor(RestoreSensor):
         if (
             self.entity_description.key == _SINGLE_PHASE_CURRENT_KEY
             and self._has_phase_power()
-        ):
-            return None
-        if not self._latest_payload_has_sources(
-            *self.entity_description.source_sensors[:2]
         ):
             return None
         if (values := self._power_and_voltage()) is None:
@@ -389,39 +419,14 @@ class ERedesCalculatedSensor(RestoreSensor):
 
     def _phase_currents(self) -> list[tuple[float, str]]:
         """Return phase currents whose power and voltage share the latest payload."""
-        entities = self._config_entry.runtime_data.sensor_entities
         currents: list[tuple[float, str]] = []
         for phase in _PHASES:
             power_key = f"instantaneous_active_power_import_l{phase}"
             voltage_key = f"voltage_l{phase}"
-            if not self._latest_payload_has_sources(power_key, voltage_key):
-                continue
-            power_sensor = entities.get(f"{self._cpe}_{power_key}")
-            voltage_sensor = entities.get(f"{self._cpe}_{voltage_key}")
-            if (
-                power_sensor is None
-                or power_sensor.native_value is None
-                or voltage_sensor is None
-                or voltage_sensor.native_value is None
-            ):
-                continue
-            try:
-                power = float(str(power_sensor.native_value))
-                voltage = float(str(voltage_sensor.native_value))
-            except (TypeError, ValueError):
-                continue
-            if voltage != 0:
+            if values := self._sensor_values(power_key, voltage_key):
+                power, voltage = values
                 currents.append((power / voltage, f"L{phase}"))
         return currents
-
-    def _latest_payload_has_sources(self, *source_keys: str) -> bool:
-        """Return whether all sources belong to the latest accepted payload."""
-        latest_sensor_keys = (
-            self._config_entry.runtime_data.latest_measurement_sensor_keys.get(
-                self._cpe, frozenset()
-            )
-        )
-        return set(source_keys) <= latest_sensor_keys
 
     def _usage_current_and_phase(self) -> tuple[float, str] | None:
         """Return the highest estimated active current and its phase."""
@@ -429,11 +434,6 @@ class ERedesCalculatedSensor(RestoreSensor):
             if not (currents := self._phase_currents()):
                 return None
             return max(currents, key=lambda value: value[0])
-        if not self._latest_payload_has_sources(
-            "instantaneous_active_power_import",
-            "voltage_l1",
-        ):
-            return None
         if (
             values := self._sensor_values(
                 "instantaneous_active_power_import", "voltage_l1"

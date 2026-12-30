@@ -1,4 +1,5 @@
 -r requirements_dev_base.txt
 
 # Primary development and production-compatibility baseline.
-homeassistant==2026.9.0
+homeassistant==2026.12.4
+pytest-homeassistant==2026.12.4

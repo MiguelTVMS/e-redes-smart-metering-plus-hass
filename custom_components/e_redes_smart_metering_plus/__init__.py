@@ -12,6 +12,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .availability import MeterAvailability
 from .const import CONF_CPES, DOMAIN
 from .models import ERedesConfigEntry, ERedesRuntimeData
 from .webhook import (
@@ -40,7 +41,8 @@ class _PendingReloadState:
     """Runtime metadata that must survive a config-entry reload."""
 
     last_source_timestamps: dict[str, datetime]
-    latest_measurement_sensor_keys: dict[str, frozenset[str]]
+    latest_measurements: dict[str, dict[str, float]]
+    meter_availability: MeterAvailability
 
 
 def _legacy_suggested_object_id(entity: Any, device: dr.DeviceEntry) -> str | None:
@@ -70,10 +72,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ERedesConfigEntry) -> bo
         last_source_timestamps=(
             dict(pending_state.last_source_timestamps) if pending_state else {}
         ),
-        latest_measurement_sensor_keys=(
-            dict(pending_state.latest_measurement_sensor_keys) if pending_state else {}
+        latest_measurements=(
+            dict(pending_state.latest_measurements) if pending_state else {}
         ),
     )
+    if pending_state:
+        entry.runtime_data.meter_availability = pending_state.meter_availability
+    meter_availability = entry.runtime_data.meter_availability
+    meter_availability.async_start(hass, entry.runtime_data.allowed_cpes)
+    entry.async_on_unload(meter_availability.async_stop)
 
     # Platforms must provide their entity callbacks before the webhook can receive data.
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
@@ -86,6 +93,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ERedesConfigEntry) -> bo
         raise
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
+    _discard_pending_reload_state(hass, entry.entry_id)
 
     return True
 
@@ -95,7 +103,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ERedesConfigEntry) -> b
     if not await hass.config_entries.async_unload_platforms(entry, _PLATFORMS):
         return False
 
-    async_unload_webhook(hass, entry.runtime_data.webhook_id)
+    runtime = entry.runtime_data
+    async_unload_webhook(hass, runtime.webhook_id)
+    if entry.disabled_by is None:
+        # Home Assistant clears runtime_data during unload, including UI reloads.
+        hass.data.setdefault(_PENDING_RELOAD_STATE, {})[entry.entry_id] = (
+            _PendingReloadState(
+                last_source_timestamps=runtime.last_source_timestamps,
+                latest_measurements=runtime.latest_measurements,
+                meter_availability=runtime.meter_availability,
+            )
+        )
     return True
 
 
@@ -188,6 +206,7 @@ async def async_reset_meter(
         device_registry.async_remove_device(device_entry.id)
 
     runtime_data = entry.runtime_data
+    runtime_data.meter_availability.async_forget(cpe)
     for entities in (
         runtime_data.sensor_entities,
         runtime_data.select_entities,
@@ -198,7 +217,7 @@ async def async_reset_meter(
                 entities.pop(key)
 
     for values in (
-        runtime_data.latest_measurement_sensor_keys,
+        runtime_data.latest_measurements,
         runtime_data.webhook_locks,
         runtime_data.payload_fields,
     ):
@@ -210,6 +229,7 @@ async def async_reset_meter(
 
 async def async_remove_entry(hass: HomeAssistant, entry: ERedesConfigEntry) -> None:
     """Remove cloud resources when a config entry is permanently deleted."""
+    _discard_pending_reload_state(hass, entry.entry_id)
     await async_remove_cloudhook(hass, entry.data.get("webhook_id", DOMAIN))
 
 
@@ -321,19 +341,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ERedesConfigEntry) -> 
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ERedesConfigEntry) -> None:
-    """Reload the integration while preserving ordering and batch metadata."""
-    pending_states = hass.data.setdefault(_PENDING_RELOAD_STATE, {})
-    pending_state = _PendingReloadState(
-        last_source_timestamps=entry.runtime_data.last_source_timestamps,
-        latest_measurement_sensor_keys=(
-            entry.runtime_data.latest_measurement_sensor_keys
-        ),
-    )
-    pending_states[entry.entry_id] = pending_state
-    try:
-        await hass.config_entries.async_reload(entry.entry_id)
-    finally:
-        if pending_states.get(entry.entry_id) is pending_state:
-            pending_states.pop(entry.entry_id, None)
+    """Reload the integration after changing its configuration."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+def _discard_pending_reload_state(hass: HomeAssistant, entry_id: str) -> None:
+    """Discard metadata after a successful reload or permanent removal."""
+    if pending_states := hass.data.get(_PENDING_RELOAD_STATE):
+        pending_states.pop(entry_id, None)
         if not pending_states:
-            hass.data.pop(_PENDING_RELOAD_STATE, None)
+            hass.data.pop(_PENDING_RELOAD_STATE)

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 import json
 import logging
+from unittest.mock import Mock
 
 import pytest
 
+from custom_components.e_redes_smart_metering_plus.availability import METER_TIMEOUT
 from custom_components.e_redes_smart_metering_plus.const import (
+    CONF_CPES,
     CONF_WEBHOOK_AUTH_ENABLED,
     CONF_WEBHOOK_AUTH_TOKEN,
     DOMAIN,
@@ -17,6 +21,9 @@ from custom_components.e_redes_smart_metering_plus.const import (
 from custom_components.e_redes_smart_metering_plus.webhook import handle_webhook
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_call_at
+
+from tests.ha_helpers import async_fire_time_changed
 
 pytestmark = pytest.mark.asyncio
 
@@ -32,6 +39,193 @@ class DummyRequest:
     async def json(self):
         """Return the JSON payload."""
         return self._payload
+
+
+async def test_meter_availability_times_out_and_recovers_independently(
+    hass: HomeAssistant, config_entry, monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    """Only accepted in-order data refreshes a meter's deadline."""
+    first_cpe, second_cpe = config_entry.data[CONF_CPES][:2]
+    registry = er.async_get(hass)
+    problem_entity_id = registry.async_get_or_create(
+        "binary_sensor",
+        DOMAIN,
+        f"{DOMAIN}_{first_cpe}_contracted_power_exceeded",
+        config_entry=config_entry,
+    ).entity_id
+    timer_cancellations = [Mock() for _ in range(5)]
+    schedule = Mock(side_effect=timer_cancellations)
+    monkeypatch.setattr(
+        "custom_components.e_redes_smart_metering_plus.availability.async_call_at",
+        schedule,
+    )
+    caplog.set_level(logging.INFO)
+    payload = {
+        "cpe": first_cpe,
+        "instantaneousActivePowerImport": 2300,
+        "voltageL1": 230,
+        "clock": "2026-09-04T10:00:00",
+    }
+
+    before_update = hass.loop.time()
+    response = await handle_webhook(
+        hass, WEBHOOK_ID, DummyRequest(payload), config_entry
+    )
+    assert response.status == 200
+    first_expiry, first_deadline = schedule.call_args.args[1:]
+    assert (
+        before_update + METER_TIMEOUT
+        <= first_deadline
+        <= hass.loop.time() + METER_TIMEOUT
+    )
+    response = await handle_webhook(
+        hass, WEBHOOK_ID, DummyRequest({**payload, "cpe": second_cpe}), config_entry
+    )
+    assert response.status == 200
+    await hass.async_block_till_done()
+
+    power_key = SENSOR_MAPPING["instantaneousActivePowerImport"].key
+    first_power_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{DOMAIN}_{first_cpe}_{power_key}"
+    )
+    second_power_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{DOMAIN}_{second_cpe}_{power_key}"
+    )
+    usage_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{DOMAIN}_{first_cpe}_contracted_power_usage"
+    )
+    voltage_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{DOMAIN}_{first_cpe}_voltage_l1"
+    )
+    select_entity = config_entry.runtime_data.select_entities[first_cpe]
+    await select_entity.async_select_option("4.60 kVA")
+    await hass.async_block_till_done()
+    assert float(hass.states.get(first_power_id).state) == 2300
+    assert float(hass.states.get(usage_id).state) == 50
+    assert hass.states.get(problem_entity_id).state == "off"
+
+    first_expiry(datetime.now(UTC))
+    await hass.async_block_till_done()
+    assert hass.states.get(first_power_id).state == "unavailable"
+    assert hass.states.get(usage_id).state == "unavailable"
+    assert hass.states.get(problem_entity_id).state == "unavailable"
+    assert hass.states.get(select_entity.entity_id).state == "4.60 kVA"
+    assert float(hass.states.get(second_power_id).state) == 2300
+
+    response = await handle_webhook(
+        hass,
+        WEBHOOK_ID,
+        DummyRequest({**payload, "clock": "2026-09-04T09:59:59"}),
+        config_entry,
+    )
+    assert response.status == 200
+    response = await handle_webhook(
+        hass, WEBHOOK_ID, DummyRequest({"cpe": first_cpe}), config_entry
+    )
+    assert response.status == 422
+    assert schedule.call_count == 2
+    assert hass.states.get(first_power_id).state == "unavailable"
+
+    updated = {
+        **payload,
+        "instantaneousActivePowerImport": 1150,
+        "clock": "2026-09-04T10:01:00",
+    }
+    partial = {field: value for field, value in updated.items() if field != "voltageL1"}
+    response = await handle_webhook(
+        hass, WEBHOOK_ID, DummyRequest(partial), config_entry
+    )
+    assert response.status == 200
+    await hass.async_block_till_done()
+    assert float(hass.states.get(first_power_id).state) == 1150
+    assert hass.states.get(voltage_id).state == "unknown"
+    assert hass.states.get(usage_id).state == "unknown"
+    assert hass.states.get(problem_entity_id).state == "unknown"
+
+    for batch in (updated, updated):
+        response = await handle_webhook(
+            hass, WEBHOOK_ID, DummyRequest(batch), config_entry
+        )
+        assert response.status == 200
+    await hass.async_block_till_done()
+    assert float(hass.states.get(first_power_id).state) == 1150
+    assert float(hass.states.get(usage_id).state) == 25
+    assert hass.states.get(problem_entity_id).state == "off"
+    timer_cancellations[1].assert_not_called()
+    timer_cancellations[2].assert_called_once()
+    assert (
+        caplog.messages.count(
+            f"No E-REDES meter updates received for {METER_TIMEOUT} seconds"
+        )
+        == 1
+    )
+    assert caplog.messages.count("E-REDES meter updates resumed") == 1
+
+
+@pytest.mark.parametrize("manual_reload", [True, False])
+async def test_meter_receipt_deadline_survives_reload(
+    hass: HomeAssistant,
+    config_entry,
+    monkeypatch: pytest.MonkeyPatch,
+    manual_reload: bool,
+) -> None:
+    """Reloading cancels and re-arms the timer at the original deadline."""
+    cpe = config_entry.data[CONF_CPES][0]
+    schedule = Mock(wraps=async_call_at)
+    monkeypatch.setattr(
+        "custom_components.e_redes_smart_metering_plus.availability.async_call_at",
+        schedule,
+    )
+    response = await handle_webhook(
+        hass,
+        WEBHOOK_ID,
+        DummyRequest(
+            {"cpe": cpe, "activeEnergyImport": 1000, "clock": "2026-09-04T10:00:00"}
+        ),
+        config_entry,
+    )
+    assert response.status == 200
+    original_deadline = schedule.call_args.args[2]
+    assert config_entry.runtime_data.meter_availability.is_available(cpe)
+
+    await hass.async_block_till_done()
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{DOMAIN}_{cpe}_active_energy_import"
+    )
+    assert entity_id is not None
+    if manual_reload:
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+    else:
+        hass.config_entries.async_update_entry(
+            config_entry, data={**config_entry.data, "test": True}
+        )
+    await hass.async_block_till_done()
+
+    assert float(hass.states.get(entity_id).state) == 1000
+    response = await handle_webhook(
+        hass,
+        WEBHOOK_ID,
+        DummyRequest(
+            {"cpe": cpe, "activeEnergyImport": 900, "clock": "2026-09-04T09:59:59"}
+        ),
+        config_entry,
+    )
+    assert response.status == 200
+    await hass.async_block_till_done()
+    assert float(hass.states.get(entity_id).state) == 1000
+    assert schedule.call_count == 2
+    assert schedule.call_args.args[2] == original_deadline
+    assert config_entry.runtime_data.meter_availability.is_available(cpe)
+
+    async_fire_time_changed(hass, datetime.now(UTC) + timedelta(seconds=61))
+    await hass.async_block_till_done()
+    assert config_entry.runtime_data.meter_availability.is_available(cpe)
+
+    async_fire_time_changed(
+        hass, datetime.now(UTC) + timedelta(seconds=METER_TIMEOUT + 1)
+    )
+    await hass.async_block_till_done()
+    assert not config_entry.runtime_data.meter_availability.is_available(cpe)
 
 
 @pytest.mark.parametrize(

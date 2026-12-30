@@ -15,6 +15,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .availability import meter_availability_signal
 from .const import (
     CONTRACTED_POWER_USAGE_CRITICAL_PERCENT,
     CONTRACTED_POWER_USAGE_EXCEEDED_PERCENT,
@@ -148,7 +149,7 @@ class ERedesContractedPowerProblemSensor(BinarySensorEntity):
         usage_sensor = self._config_entry.runtime_data.sensor_entities.get(
             f"{self._cpe}_contracted_power_usage"
         )
-        return usage_sensor is not None and usage_sensor.native_value is not None
+        return usage_sensor is not None and usage_sensor.available
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to contracted-power usage updates."""
@@ -158,6 +159,13 @@ class ERedesContractedPowerProblemSensor(BinarySensorEntity):
                 self.hass,
                 f"{DOMAIN}_{self._cpe}_contracted_power_usage_update",
                 self._handle_contracted_power_usage_update,
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                meter_availability_signal(self._cpe),
+                self.async_write_ha_state,
             )
         )
         self._update_problem_state()
@@ -174,9 +182,9 @@ class ERedesContractedPowerProblemSensor(BinarySensorEntity):
             f"{self._cpe}_contracted_power_usage"
         )
         if usage_sensor is None or usage_sensor.native_value is None:
-            self._attr_is_on = False
+            self._attr_is_on = None
             return
         try:
             self._attr_is_on = float(str(usage_sensor.native_value)) >= self._threshold
         except (TypeError, ValueError):
-            self._attr_is_on = False
+            self._attr_is_on = None

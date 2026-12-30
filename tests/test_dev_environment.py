@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT_HOME_ASSISTANT = "2026.9.0"
+CURRENT_HOME_ASSISTANT = "2026.12.4"
 MINIMUM_HOME_ASSISTANT = "2026.1.0"
 
 

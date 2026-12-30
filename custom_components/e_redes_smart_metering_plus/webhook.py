@@ -401,14 +401,14 @@ async def _async_process_ordered_sensor_data(
     await async_ensure_sensors_for_data(entry, cpe, data, raw_timestamp)
 
     # Send update signal for each sensor type
-    updated_sensor_keys: set[str] = set()
+    measurements: dict[str, float] = {}
     for field_name, field_value in data.items():
         if field_name == "cpe":
             continue
 
         if field_name in SENSOR_MAPPING:
             sensor_key = SENSOR_MAPPING[field_name].key
-            updated_sensor_keys.add(sensor_key)
+            measurements[sensor_key] = field_value
 
             # Dispatch update to sensor entity
             async_dispatcher_send(
@@ -427,9 +427,7 @@ async def _async_process_ordered_sensor_data(
         else:
             _LOGGER.debug("Unknown field in webhook data: %s", field_name)
 
-    entry.runtime_data.latest_measurement_sensor_keys[cpe] = frozenset(
-        updated_sensor_keys
-    )
+    entry.runtime_data.latest_measurements[cpe] = measurements
 
     from .select import async_refresh_contracted_power_entity
 
@@ -458,3 +456,5 @@ async def _async_process_ordered_sensor_data(
 
     if source_timestamp is not None:
         last_source_timestamps[cpe] = source_timestamp
+
+    entry.runtime_data.meter_availability.async_record_update(hass, cpe)

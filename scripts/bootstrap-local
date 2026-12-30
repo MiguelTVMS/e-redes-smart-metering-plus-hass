@@ -49,6 +49,9 @@ fi
 
 echo "Installing development dependencies..."
 uv pip install --python .venv/bin/python -r requirements_dev.txt
+if .venv/bin/python -c 'from importlib.util import find_spec; raise SystemExit(find_spec("pytest_homeassistant_custom_component") is None)'; then
+    uv pip uninstall --python .venv/bin/python pytest-homeassistant-custom-component
+fi
 
 echo "Installing the Git pre-commit hook..."
 ./scripts/install-hooks.sh

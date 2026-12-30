@@ -66,6 +66,13 @@ Invoke-NativeCommand `
     -Command { uv pip install --link-mode copy --python $venvPython -r requirements_dev.txt } `
     -FailureMessage "Failed to install development dependencies."
 
+& $venvPython -c 'from importlib.util import find_spec; raise SystemExit(find_spec("pytest_homeassistant_custom_component") is None)'
+if ($LASTEXITCODE -eq 0) {
+    Invoke-NativeCommand `
+        -Command { uv pip uninstall --python $venvPython pytest-homeassistant-custom-component } `
+        -FailureMessage "Failed to remove the legacy pytest plugin."
+}
+
 Write-Host "Installing the Git pre-commit hook..."
 & "$PSScriptRoot\install-hooks.ps1"
 

@@ -14,6 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .availability import MeterAvailability
 from .const import DOMAIN, MANUFACTURER, MODEL, WEBHOOK_ID
 
 
@@ -22,6 +23,7 @@ class ERedesRuntimeData:
     """Runtime data associated with one config entry."""
 
     allowed_cpes: frozenset[str]
+    meter_availability: MeterAvailability = field(default_factory=MeterAvailability)
     webhook_id: str = WEBHOOK_ID
     webhook_url: str | None = None
     sensor_entities: dict[str, SensorEntity] = field(default_factory=dict)
@@ -31,9 +33,7 @@ class ERedesRuntimeData:
     select_add_entities: AddConfigEntryEntitiesCallback | None = None
     binary_sensor_add_entities: AddConfigEntryEntitiesCallback | None = None
     last_source_timestamps: dict[str, datetime] = field(default_factory=dict)
-    latest_measurement_sensor_keys: dict[str, frozenset[str]] = field(
-        default_factory=dict
-    )
+    latest_measurements: dict[str, dict[str, float]] = field(default_factory=dict)
     webhook_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     payload_fields: dict[str, frozenset[str]] = field(default_factory=dict)
     rejected_cpe_warning_logged: bool = False

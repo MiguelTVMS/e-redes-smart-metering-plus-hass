@@ -1,12 +1,13 @@
 """Tests for E-Redes Smart Metering Plus diagnostic sensors."""
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.e_redes_smart_metering_plus.const import CONF_CPES, DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
+
+from tests.ha_helpers import MockConfigEntry
 
 
 @pytest.fixture
