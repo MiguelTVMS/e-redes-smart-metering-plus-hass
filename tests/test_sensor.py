@@ -252,7 +252,7 @@ async def test_calculated_current_sensor(
     assert state.attributes["estimate_basis"] == "active_power_divided_by_voltage"
 
 
-async def test_calculated_current_sensor_unavailable_until_matching_data(
+async def test_calculated_current_sensor_unknown_until_matching_data(
     hass: HomeAssistant, hass_client, config_entry
 ) -> None:
     """Calculated current requires power and voltage in the same payload."""
@@ -301,7 +301,7 @@ async def test_calculated_current_sensor_unavailable_until_matching_data(
     # The retained power and new voltage are not one measurement.
     state = hass.states.get(ent_id)
     assert state is not None
-    assert state.state == "unavailable"
+    assert state.state == "unknown"
 
     # A complete payload provides a valid current estimate.
     payload = {
@@ -422,7 +422,7 @@ async def test_phase_current_requires_sources_from_same_payload(
 
     current = hass.states.get(current_id)
     assert current is not None
-    assert current.state == "unavailable"
+    assert current.state == "unknown"
 
 
 async def test_three_phase_usage_updates_once_after_complete_payload(
@@ -589,7 +589,7 @@ async def test_three_phase_usage_requires_phase_power_measurements(
     assert usage_id is not None
     usage = hass.states.get(usage_id)
     assert usage is not None
-    assert usage.state == "unavailable"
+    assert usage.state == "unknown"
 
 
 async def test_contracted_power_usage_sensor(
@@ -729,4 +729,4 @@ async def test_single_phase_usage_requires_sources_from_same_payload(
 
     usage = hass.states.get(usage_id)
     assert usage is not None
-    assert usage.state == "unavailable"
+    assert usage.state == "unknown"

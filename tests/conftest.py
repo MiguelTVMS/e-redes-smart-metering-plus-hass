@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.e_redes_smart_metering_plus.const import (
     CONF_CPES,
@@ -14,6 +13,8 @@ from custom_components.e_redes_smart_metering_plus.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+
+from tests.ha_helpers import MockConfigEntry
 
 
 @pytest.fixture(autouse=True)

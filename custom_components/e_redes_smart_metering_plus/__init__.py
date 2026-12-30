@@ -12,6 +12,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .availability import MeterAvailability
 from .const import CONF_CPES, DOMAIN
 from .models import ERedesConfigEntry, ERedesRuntimeData
 from .webhook import (
@@ -41,6 +42,7 @@ class _PendingReloadState:
 
     last_source_timestamps: dict[str, datetime]
     latest_measurement_sensor_keys: dict[str, frozenset[str]]
+    meter_availability: MeterAvailability
 
 
 def _legacy_suggested_object_id(entity: Any, device: dr.DeviceEntry) -> str | None:
@@ -74,6 +76,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ERedesConfigEntry) -> bo
             dict(pending_state.latest_measurement_sensor_keys) if pending_state else {}
         ),
     )
+    if pending_state:
+        entry.runtime_data.meter_availability = pending_state.meter_availability
+    meter_availability = entry.runtime_data.meter_availability
+    meter_availability.async_start(hass, entry.runtime_data.allowed_cpes)
+    entry.async_on_unload(meter_availability.async_stop)
 
     # Platforms must provide their entity callbacks before the webhook can receive data.
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
@@ -188,6 +195,7 @@ async def async_reset_meter(
         device_registry.async_remove_device(device_entry.id)
 
     runtime_data = entry.runtime_data
+    runtime_data.meter_availability.async_forget(cpe)
     for entities in (
         runtime_data.sensor_entities,
         runtime_data.select_entities,
@@ -328,6 +336,7 @@ async def _async_reload_entry(hass: HomeAssistant, entry: ERedesConfigEntry) -> 
         latest_measurement_sensor_keys=(
             entry.runtime_data.latest_measurement_sensor_keys
         ),
+        meter_availability=entry.runtime_data.meter_availability,
     )
     pending_states[entry.entry_id] = pending_state
     try:

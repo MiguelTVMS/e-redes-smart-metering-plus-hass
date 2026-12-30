@@ -458,3 +458,5 @@ async def _async_process_ordered_sensor_data(
 
     if source_timestamp is not None:
         last_source_timestamps[cpe] = source_timestamp
+
+    entry.runtime_data.meter_availability.async_record_update(hass, cpe)

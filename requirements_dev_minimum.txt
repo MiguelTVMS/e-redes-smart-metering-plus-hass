@@ -2,6 +2,7 @@
 
 # Oldest Home Assistant version supported by hacs.json.
 homeassistant==2026.1.0
+pytest-homeassistant-custom-component==0.13.305
 
 # Compatibility constraints required by the minimum-version environment.
 litellm==1.80.5

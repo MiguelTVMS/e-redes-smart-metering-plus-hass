@@ -14,6 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .availability import MeterAvailability
 from .const import DOMAIN, MANUFACTURER, MODEL, WEBHOOK_ID
 
 
@@ -22,6 +23,7 @@ class ERedesRuntimeData:
     """Runtime data associated with one config entry."""
 
     allowed_cpes: frozenset[str]
+    meter_availability: MeterAvailability = field(default_factory=MeterAvailability)
     webhook_id: str = WEBHOOK_ID
     webhook_url: str | None = None
     sensor_entities: dict[str, SensorEntity] = field(default_factory=dict)

@@ -5,7 +5,6 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.e_redes_smart_metering_plus as integration
 from custom_components.e_redes_smart_metering_plus import (
@@ -31,6 +30,8 @@ from custom_components.e_redes_smart_metering_plus.webhook import handle_webhook
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from tests.ha_helpers import MockConfigEntry
 
 
 async def test_platforms_ready_before_webhook_registration(

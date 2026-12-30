@@ -21,6 +21,7 @@ from homeassistant.helpers.dispatcher import (
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from .availability import meter_availability_signal
 from .const import (
     CALCULATED_SENSORS,
     CONTRACTED_POWER_USAGE_CRITICAL_PERCENT,
@@ -156,6 +157,13 @@ class ERedesSensor(RestoreSensor):
         return device_info_for_cpe(self._cpe)
 
     @property
+    def available(self) -> bool:
+        """Return whether the meter is delivering measurements."""
+        return self._config_entry.runtime_data.meter_availability.is_available(
+            self._cpe
+        )
+
+    @property
     def extra_state_attributes(self) -> dict[str, str]:
         """Return stable meter metadata."""
         return {"cpe": self._cpe}
@@ -163,8 +171,10 @@ class ERedesSensor(RestoreSensor):
     async def async_added_to_hass(self) -> None:
         """Restore state and subscribe to webhook updates."""
         await super().async_added_to_hass()
-        if self._attr_native_value is None and (
-            restored := await self.async_get_last_sensor_data()
+        if (
+            self.available
+            and self._attr_native_value is None
+            and (restored := await self.async_get_last_sensor_data())
         ):
             self._attr_native_value = restored.native_value
 
@@ -175,6 +185,21 @@ class ERedesSensor(RestoreSensor):
                 self._handle_update,
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                meter_availability_signal(self._cpe),
+                self._handle_availability_change,
+            )
+        )
+
+    @callback
+    def _handle_availability_change(self) -> None:
+        """Discard measurements from before an outage."""
+        if not self.available:
+            self._attr_native_value = None
+            self._last_update = None
+        self.async_write_ha_state()
 
     @callback
     def _handle_update(self, value: float, timestamp: str | None = None) -> None:
@@ -211,8 +236,19 @@ class ERedesCalculatedSensor(RestoreSensor):
 
     @property
     def available(self) -> bool:
-        """Return whether the calculated entity has valid matching inputs."""
-        return self.native_value is not None
+        """Return whether the meter is online and the entity is configured."""
+        runtime = self._config_entry.runtime_data
+        if not runtime.meter_availability.is_available(self._cpe):
+            return False
+        if self.entity_description.calculation in {
+            "contracted_power_usage",
+            "contracted_power_usage_status",
+        }:
+            select_entity = runtime.select_entities.get(self._cpe)
+            return (
+                select_entity is not None and select_entity.current_option is not None
+            )
+        return True
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -264,6 +300,14 @@ class ERedesCalculatedSensor(RestoreSensor):
         await super().async_added_to_hass()
         if restored := await self.async_get_last_sensor_data():
             self._attr_native_value = restored.native_value
+
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                meter_availability_signal(self._cpe),
+                self.async_write_ha_state,
+            )
+        )
 
         if self.entity_description.calculation in {
             "contracted_power_usage",
